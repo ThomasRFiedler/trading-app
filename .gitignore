@@ -1,0 +1,21 @@
+# Environment -- contains connection settings, keep private
+.env
+
+# Runtime state
+state.json
+state.json.tmp
+trading.log
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Docker
+.docker/
+
+# OS
+.DS_Store
+Thumbs.db
