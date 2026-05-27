@@ -16,6 +16,9 @@ venv/
 # Docker
 .docker/
 
+# IBKR Client Portal Gateway — vendor binary bundle, not source-controlled
+clientportal/
+
 # OS
 .DS_Store
 Thumbs.db
