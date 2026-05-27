@@ -90,14 +90,15 @@ so a crypto run never accidentally loads stock params from `.env`.
 
 ## Watchlist updater (`scripts/update_watchlist.py`)
 
-Runs the microcap deep-value screener against the micro-cap universe and
-atomically replaces `watchlist.json` with the top passing tickers.
+One run of `./run.sh --update-watchlist` executes the screener once and
+produces two artifacts: `watchlist.json` (strict 4-of-4 gate) and
+`research_watchlist.json` (3-of-4 near-passes with per-ticker metadata).
 
 ```bash
 ./run.sh --update-watchlist
 ```
 
-**Policy (strict gate with keep-previous fallback):**
+**Production policy (`watchlist.json`) — strict gate with keep-previous:**
 - Only tickers with `passed_screen=True` are candidates.
 - If `passes >= WATCHLIST_MIN_PASSES` (default 3): replace `watchlist.json` with
   `passes[:WATCHLIST_MAX_SIZE]` (default 20), sorted by composite score.
@@ -107,6 +108,25 @@ atomically replaces `watchlist.json` with the top passing tickers.
   start): write whatever passes exist — a dead start is worse than a small list.
 - Removals are classified in the log as `failed_gate` (didn't pass screen) or
   `crowded_out` (passed but fell outside the top-N cap).
+
+**Research policy (`research_watchlist.json`) — per-bucket keep-previous:**
+- Captures tickers where exactly 3-of-4 criteria pass (near-passes), grouped by
+  the single `missing_criterion` (`clustered_insider`, `nav_discount`, `solvency`,
+  `credit_proxy`).
+- Each bucket is updated independently: if a bucket has `>= RESEARCH_MIN_PASSES`
+  (default 3) fresh candidates it replaces that bucket; otherwise the previous
+  bucket is kept. File-missing cold start always writes regardless of count.
+- Output is a flat JSON array sorted by `missing_criterion` ASC, `composite_score` DESC.
+- Each entry includes: `ticker`, `composite_score`, `missing_criterion`,
+  `insider_count`, `flag_nav_discount`, `flag_solvent`, `flag_low_rating`,
+  `price_to_book`, `altman_z`, `credit_zone`, `screened_at`.
+
+**Log prefix convention** (grep-friendly):
+```
+production: Updating watchlist: 5 → 3 tickers
+research [clustered_insider]: Updating bucket: 8 → 12 tickers
+research [nav_discount]: Pass count 1 < MIN_PASSES 3 — keeping 6 ticker(s)
+```
 
 **Scheduling (recommended cron — Sunday 6am ET):**
 ```
@@ -119,9 +139,12 @@ Output goes to `watchlist_update.log` automatically (separate from `trading.log`
 | Variable | Default | Description |
 |---|---|---|
 | `WATCHLIST_TIER` | `micro` | Market-cap tier(s) to screen (comma-separated) |
-| `WATCHLIST_MIN_PASSES` | `3` | Minimum passes required to update the file |
-| `WATCHLIST_MAX_SIZE` | `20` | Maximum tickers kept after update |
-| `WATCHLIST_FILE` | `watchlist.json` | Output path (relative to repo root) |
+| `WATCHLIST_MIN_PASSES` | `3` | Minimum passes required to update production file |
+| `WATCHLIST_MAX_SIZE` | `20` | Maximum tickers kept in production file |
+| `WATCHLIST_FILE` | `watchlist.json` | Production output path |
+| `RESEARCH_WATCHLIST_FILE` | `research_watchlist.json` | Research output path |
+| `RESEARCH_MIN_PASSES` | `3` | Minimum per-bucket passes to replace a bucket |
+| `RESEARCH_MAX_SIZE` | `20` | Maximum entries per bucket in research file |
 
 Exit 0 on success (including keep-previous). Exit 1 on technical failure.
 Tests: `tests/test_update_watchlist.py`.
