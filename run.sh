@@ -16,6 +16,7 @@
 #   ./run.sh --reload               Send SIGHUP to live trader (hot-reload params)
 #   ./run.sh --stop                 Gracefully stop the trader
 #   ./run.sh --status               Show trader PID and current .env config
+#   ./run.sh --update-watchlist     Run microcap screener → update watchlist.json
 #
 # The workflow stages:
 #   1. optimize  – run SNES optimization in stock-signal-testing
@@ -274,6 +275,10 @@ case "${1:-}" in
         stop_trader ;;
     --status)
         show_status ;;
+    --update-watchlist)
+        log "Running microcap screener → updating watchlist.json..."
+        python3 "$SCRIPT_DIR/scripts/update_watchlist.py"
+        ;;
     --help|-h)
         sed -n '2,20p' "$0" | sed 's/^# //' | sed 's/^#//'
         ;;

@@ -88,6 +88,43 @@ position state.
 override `TRADING_MODE`, `TICKER`, and `PARAMS_FILE` together in a temp env
 so a crypto run never accidentally loads stock params from `.env`.
 
+## Watchlist updater (`scripts/update_watchlist.py`)
+
+Runs the microcap deep-value screener against the micro-cap universe and
+atomically replaces `watchlist.json` with the top passing tickers.
+
+```bash
+./run.sh --update-watchlist
+```
+
+**Policy (strict gate with keep-previous fallback):**
+- Only tickers with `passed_screen=True` are candidates.
+- If `passes >= WATCHLIST_MIN_PASSES` (default 3): replace `watchlist.json` with
+  `passes[:WATCHLIST_MAX_SIZE]` (default 20), sorted by composite score.
+- If `passes < WATCHLIST_MIN_PASSES` **and** `watchlist.json` exists: keep the
+  file unchanged and exit 0 with a warning. The watchlist is intentionally stale.
+- If `passes < WATCHLIST_MIN_PASSES` **and** `watchlist.json` is missing (cold
+  start): write whatever passes exist — a dead start is worse than a small list.
+- Removals are classified in the log as `failed_gate` (didn't pass screen) or
+  `crowded_out` (passed but fell outside the top-N cap).
+
+**Scheduling (recommended cron — Sunday 6am ET):**
+```
+0 6 * * 0  cd /path/to/trading-app && ./run.sh --update-watchlist >> trading.log 2>&1
+```
+
+**Env vars (all optional with defaults):**
+
+| Variable | Default | Description |
+|---|---|---|
+| `WATCHLIST_TIER` | `micro` | Market-cap tier(s) to screen (comma-separated) |
+| `WATCHLIST_MIN_PASSES` | `3` | Minimum passes required to update the file |
+| `WATCHLIST_MAX_SIZE` | `20` | Maximum tickers kept after update |
+| `WATCHLIST_FILE` | `watchlist.json` | Output path (relative to repo root) |
+
+Exit 0 on success (including keep-previous). Exit 1 on technical failure.
+Tests: `tests/test_update_watchlist.py`.
+
 ## Architecture
 
 The app polls IBKR on each bar close (default: 5-minute bars) and executes a signal-driven long/short strategy on a single ticker. Both modes go through the same `broker.py` and `feed.py` — the mode branches on contract type and data options, not on separate modules.
