@@ -251,6 +251,89 @@ def update_research_watchlist(results: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Research diff — week-over-week change report
+# ---------------------------------------------------------------------------
+
+def diff_research_watchlist(
+    prev: list[dict],
+    curr: list[dict],
+    full_passes: set[str],
+) -> None:
+    """Log week-over-week changes to the research watchlist, per bucket.
+
+    Highlights:
+      ↑  name promoted — left research because it now passes all four criteria
+      +  new entrant to the bucket this run
+      -  dropped from the bucket
+      ~  same name, insider_count changed (marked [→ FULL PASS?] when it hits 2
+         in the clustered_insider bucket — one insider away from the gate)
+    """
+    def _group(entries: list[dict]) -> dict[str, dict[str, dict]]:
+        out: dict[str, dict[str, dict]] = {}
+        for e in entries:
+            crit = e.get("missing_criterion", "unknown")
+            out.setdefault(crit, {})[e["ticker"]] = e
+        return out
+
+    prev_map = _group(prev)
+    curr_map = _group(curr)
+    any_change = False
+
+    for crit in sorted(set(prev_map) | set(curr_map)):
+        p = prev_map.get(crit, {})
+        c = curr_map.get(crit, {})
+
+        prev_t = set(p)
+        curr_t = set(c)
+
+        added    = sorted(curr_t - prev_t)
+        removed  = sorted(prev_t - curr_t)
+        promoted = sorted(t for t in removed if t in full_passes)
+        dropped  = sorted(t for t in removed if t not in full_passes)
+
+        changed: list[tuple[str, int, int, float]] = []
+        for ticker in sorted(prev_t & curr_t):
+            old_ins = p[ticker].get("insider_count", 0)
+            new_ins = c[ticker].get("insider_count", 0)
+            if old_ins != new_ins:
+                changed.append((ticker, old_ins, new_ins,
+                                 c[ticker].get("composite_score", 0.0)))
+
+        if not added and not dropped and not promoted and not changed:
+            continue
+
+        any_change = True
+        log.info(
+            "research diff [%s]: %d → %d entries  (+%d  -%d%s)",
+            crit, len(p), len(c), len(added), len(dropped),
+            f"  ↑{len(promoted)} to watchlist" if promoted else "",
+        )
+        for ticker in promoted:
+            score = p[ticker].get("composite_score", 0.0)
+            log.info("  research diff [%s]  ↑ %s  score=%.2f — promoted to full-pass watchlist",
+                     crit, ticker, score)
+        for ticker in added:
+            e = c[ticker]
+            log.info("  research diff [%s]  + %s  score=%.2f  insiders=%d",
+                     crit, ticker, e.get("composite_score", 0.0), e.get("insider_count", 0))
+        for ticker in dropped:
+            e = p[ticker]
+            log.info("  research diff [%s]  - %s  (was score=%.2f  insiders=%d)",
+                     crit, ticker, e.get("composite_score", 0.0), e.get("insider_count", 0))
+        for ticker, old_ins, new_ins, score in sorted(changed, key=lambda x: -x[3]):
+            watch = (
+                "  [→ FULL PASS?]"
+                if crit == "clustered_insider" and new_ins >= 2
+                else ""
+            )
+            log.info("  research diff [%s]  ~ %s  insiders %d→%d  score=%.2f%s",
+                     crit, ticker, old_ins, new_ins, score, watch)
+
+    if not any_change:
+        log.info("research diff: no changes from previous run")
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -304,11 +387,25 @@ def main() -> int:
         log.info("watchlist.json written: %s", new_list)
 
     # ── Research watchlist ────────────────────────────────────────────────────
+    prev_research: list[dict] = []
+    if RESEARCH_WATCHLIST_FILE.exists():
+        try:
+            prev_research = json.loads(RESEARCH_WATCHLIST_FILE.read_text())
+        except (json.JSONDecodeError, OSError):
+            prev_research = []
+
     try:
         update_research_watchlist(results)
     except OSError as exc:
         log.error("Failed to write research_watchlist.json: %s", exc)
         return 1
+
+    try:
+        curr_research = json.loads(RESEARCH_WATCHLIST_FILE.read_text())
+    except (json.JSONDecodeError, OSError):
+        curr_research = []
+
+    diff_research_watchlist(prev_research, curr_research, passes_set)
 
     return 0
 

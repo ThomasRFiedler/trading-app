@@ -344,6 +344,90 @@ class TestUpdateResearchWatchlist:
 
 
 # ---------------------------------------------------------------------------
+# diff_research_watchlist
+# ---------------------------------------------------------------------------
+
+def _research_entry(ticker: str, crit: str, score: float, insiders: int = 0) -> dict:
+    return {
+        "ticker": ticker, "missing_criterion": crit,
+        "composite_score": score, "insider_count": insiders,
+    }
+
+
+class TestDiffResearch:
+    def _diff(self, prev, curr, full_passes=None, caplog=None):
+        uw.diff_research_watchlist(prev, curr, set(full_passes or []))
+
+    def test_no_changes_logs_no_changes(self, caplog):
+        e = _research_entry("A", "clustered_insider", 2.0, insiders=1)
+        self._diff([e], [e])
+        assert "no changes" in caplog.text
+
+    def test_new_entrant_logged(self, caplog):
+        prev = []
+        curr = [_research_entry("NEW", "clustered_insider", 2.0, insiders=1)]
+        self._diff(prev, curr)
+        assert "+ NEW" in caplog.text
+
+    def test_dropped_name_logged(self, caplog):
+        prev = [_research_entry("OLD", "nav_discount", 1.5)]
+        self._diff(prev, [])
+        assert "- OLD" in caplog.text
+
+    def test_promoted_to_full_pass_logged(self, caplog):
+        prev = [_research_entry("PRGO", "clustered_insider", 4.0, insiders=2)]
+        self._diff(prev, [], full_passes={"PRGO"})
+        assert "↑ PRGO" in caplog.text
+        assert "promoted" in caplog.text.lower()
+
+    def test_promoted_not_in_dropped(self, caplog):
+        prev = [_research_entry("PRGO", "clustered_insider", 4.0, insiders=2)]
+        self._diff(prev, [], full_passes={"PRGO"})
+        assert "- PRGO" not in caplog.text
+
+    def test_insider_count_change_logged(self, caplog):
+        prev = [_research_entry("CNXC", "clustered_insider", 3.0, insiders=1)]
+        curr = [_research_entry("CNXC", "clustered_insider", 3.0, insiders=2)]
+        self._diff(prev, curr)
+        assert "~ CNXC" in caplog.text
+        assert "1→2" in caplog.text
+
+    def test_approaching_full_pass_flagged(self, caplog):
+        prev = [_research_entry("CNXC", "clustered_insider", 3.0, insiders=1)]
+        curr = [_research_entry("CNXC", "clustered_insider", 3.0, insiders=2)]
+        self._diff(prev, curr)
+        assert "FULL PASS" in caplog.text
+
+    def test_non_clustered_bucket_no_full_pass_flag(self, caplog):
+        prev = [_research_entry("X", "nav_discount", 2.0, insiders=1)]
+        curr = [_research_entry("X", "nav_discount", 2.0, insiders=2)]
+        self._diff(prev, curr)
+        assert "FULL PASS" not in caplog.text
+
+    def test_multi_bucket_changes_logged_separately(self, caplog):
+        prev = [
+            _research_entry("A", "clustered_insider", 2.0),
+            _research_entry("B", "nav_discount", 1.5),
+        ]
+        curr = [
+            _research_entry("A2", "clustered_insider", 2.0),
+            _research_entry("B2", "nav_discount", 1.5),
+        ]
+        self._diff(prev, curr)
+        assert "research diff [clustered_insider]" in caplog.text
+        assert "research diff [nav_discount]" in caplog.text
+
+    def test_empty_prev_logs_all_as_added(self, caplog):
+        curr = [
+            _research_entry("X", "solvency", 1.0),
+            _research_entry("Y", "solvency", 0.5),
+        ]
+        self._diff([], curr)
+        assert "+ X" in caplog.text
+        assert "+ Y" in caplog.text
+
+
+# ---------------------------------------------------------------------------
 # main() — strict gate with keep-previous (production)
 # ---------------------------------------------------------------------------
 
