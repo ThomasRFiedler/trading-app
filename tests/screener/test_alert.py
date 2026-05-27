@@ -47,8 +47,7 @@ def test_format_alert_contains_stock_price_and_pct():
 def test_format_alert_contains_seen_time():
     # scanned_at=14:45 UTC = 10:45 ET (UTC-4 in May)
     msg = format_alert(_snap())
-    assert "Seen" in msg
-    assert "ET" in msg
+    assert "10:45 ET" in msg
 
 
 def test_format_alert_whole_strike_label():

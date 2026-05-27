@@ -1,6 +1,7 @@
 import logging
 import signal
 import sys
+from pathlib import Path
 
 logging.basicConfig(
     level=logging.INFO,
@@ -16,7 +17,7 @@ def main() -> None:
     from screener.scheduler import ScreenerScheduler
 
     cfg = load_config()
-    state = ScreenerState("screener.db")
+    state = ScreenerState(str(Path(__file__).parent / "screener.db"))
 
     # Late-bound send callback so bot and scheduler can reference each other
     # without a circular constructor dependency.
@@ -36,6 +37,7 @@ def main() -> None:
 
     def _shutdown(sig, frame) -> None:
         log.info("Shutting down screener...")
+        bot.stop()
         scheduler.stop()
         sys.exit(0)
 

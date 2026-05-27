@@ -64,9 +64,12 @@ def run_scan(cfg: ScreenerConfig, state: ScreenerState, send_alert_fn) -> None:
                         alerts_fired += 1
             except Exception as e:
                 log.warning(f"Error scanning {ticker}: {e}")
-                error_msg = f"{ticker}: {e}"
+                if error_msg is None:  # keep first failure
+                    error_msg = f"{ticker}: {e}"
 
-        state.record_scan_result(success=True, tickers=tickers_scanned, alerts=alerts_fired)
+        state.record_scan_result(
+            success=True, tickers=tickers_scanned, alerts=alerts_fired, error=error_msg
+        )
         log.info(f"Scan complete: {tickers_scanned} tickers, {alerts_fired} alerts")
 
     except Exception as e:
@@ -98,13 +101,18 @@ class ScreenerScheduler:
     def stop(self) -> None:
         self._scheduler.shutdown(wait=False)
 
-    def trigger_now(self) -> bool:
-        """Trigger an immediate scan. Returns False if one is already running."""
+    def trigger_now(self) -> str:
+        """
+        Trigger an immediate scan.
+        Returns: "triggered", "running", or "market_closed".
+        """
         if _scan_lock.locked():
-            return False
+            return "running"
+        if not is_market_open():
+            return "market_closed"
         t = threading.Thread(target=self._job, daemon=True, name="manual-scan")
         t.start()
-        return True
+        return "triggered"
 
     def _job(self) -> None:
         run_scan(self._cfg, self._state, self._send_alert_fn)

@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import threading
-from datetime import date
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from telegram import Update
@@ -21,7 +21,7 @@ ET = ZoneInfo("America/New_York")
 
 def format_alert(snap: ContractSnapshot) -> str:
     expiry_date = date.fromisoformat(snap.expiry)
-    dte = (expiry_date - date.today()).days
+    dte = (expiry_date - snap.scanned_at.astimezone(ET).date()).days
     strike_str = f"{snap.strike:g}"
     seen = snap.scanned_at.astimezone(ET).strftime("%H:%M ET")
     pct_str = f"{snap.stock_pct_change:+.1%}"
@@ -47,6 +47,13 @@ class ScreenerBot:
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True, name="telegram-bot")
         self._thread.start()
+
+    def stop(self) -> None:
+        if self._loop and not self._loop.is_closed() and self._app:
+            async def _stop():
+                await self._app.updater.stop()
+                await self._app.stop()
+            asyncio.run_coroutine_threadsafe(_stop(), self._loop)
 
     def send(self, message: str) -> None:
         if self._loop and not self._loop.is_closed():
@@ -92,7 +99,8 @@ class ScreenerBot:
             return
         lines = []
         for s in signals:
-            dte = (date.fromisoformat(s["expiry"]) - date.today()).days
+            snap_date = datetime.fromisoformat(s["scanned_at"]).astimezone(ET).date()
+            dte = (date.fromisoformat(s["expiry"]) - snap_date).days
             vol_oi = s["vol_oi_ratio"]
             lines.append(
                 f"{s['ticker']} {s['expiry']} {s['strike']:g}C | {dte} DTE\n"
@@ -103,18 +111,19 @@ class ScreenerBot:
         await update.message.reply_text("\n\n".join(lines))
 
     async def _handle_scan(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        triggered = self._scheduler.trigger_now()
-        if triggered:
-            await update.message.reply_text("Scan triggered.")
-        else:
-            await update.message.reply_text("Scan in progress — try again shortly.")
+        result = self._scheduler.trigger_now()
+        replies = {
+            "triggered": "Scan triggered.",
+            "running": "Scan in progress — try again shortly.",
+            "market_closed": "Market is closed.",
+        }
+        await update.message.reply_text(replies.get(result, "Unknown state."))
 
     async def _handle_status(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        from screener.ibkr_client import get_ib
-        ib = get_ib(self._cfg.ib_host, self._cfg.ib_port, self._cfg.screener_client_id)
+        from screener.ibkr_client import is_connected
         ibkr_str = (
             f"connected (clientId={self._cfg.screener_client_id})"
-            if ib.isConnected()
+            if is_connected()
             else "disconnected"
         )
         status = self._state.get_status()

@@ -14,6 +14,11 @@ def get_ib(host: str = "127.0.0.1", port: int = 4002, client_id: int = 2) -> IB:
     return _ib
 
 
+def is_connected() -> bool:
+    """Thread-safe read-only check — never mutates _ib or reconnects."""
+    return _ib is not None and _ib.isConnected()
+
+
 def disconnect() -> None:
     global _ib
     if _ib and _ib.isConnected():
