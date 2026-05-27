@@ -5,6 +5,7 @@
 state.json
 state.json.tmp
 trading.log
+watchlist_update.log
 *.log
 
 # Python

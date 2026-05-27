@@ -110,8 +110,9 @@ atomically replaces `watchlist.json` with the top passing tickers.
 
 **Scheduling (recommended cron — Sunday 6am ET):**
 ```
-0 6 * * 0  cd /path/to/trading-app && ./run.sh --update-watchlist >> trading.log 2>&1
+0 6 * * 0  cd /path/to/trading-app && ./run.sh --update-watchlist
 ```
+Output goes to `watchlist_update.log` automatically (separate from `trading.log` so weekly failures are easy to spot). Override with `WATCHLIST_LOG=/path/to/file`.
 
 **Env vars (all optional with defaults):**
 

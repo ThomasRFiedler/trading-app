@@ -277,7 +277,14 @@ case "${1:-}" in
         show_status ;;
     --update-watchlist)
         log "Running microcap screener → updating watchlist.json..."
-        python3 "$SCRIPT_DIR/scripts/update_watchlist.py"
+        WATCHLIST_LOG="${WATCHLIST_LOG:-$SCRIPT_DIR/watchlist_update.log}"
+        python3 "$SCRIPT_DIR/scripts/update_watchlist.py" >> "$WATCHLIST_LOG" 2>&1
+        rc=$?
+        if [[ $rc -eq 0 ]]; then
+            ok "Watchlist update finished. Log: $WATCHLIST_LOG"
+        else
+            die "Watchlist update failed (exit $rc). See: $WATCHLIST_LOG"
+        fi
         ;;
     --help|-h)
         sed -n '2,20p' "$0" | sed 's/^# //' | sed 's/^#//'
