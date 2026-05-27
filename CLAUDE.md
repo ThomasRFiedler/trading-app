@@ -9,8 +9,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 cp .env.example .env   # then edit .env with your values
 pip install -r requirements.txt
 
-# Run
+# Run directly (reads TRADING_MODE from .env)
 python run.py
+
+# Or use run.sh — the recommended entry point for managed operation
+./run.sh               # start trader (mode from .env)
+./run.sh --trade stock
+./run.sh --trade crypto
+./run.sh --status      # show PID, config, params Sharpe
+./run.sh --reload      # send SIGHUP to hot-reload params (no restart)
+./run.sh --stop
 ```
 
 Both stock and crypto modes use **IB Gateway** (or TWS) — no third-party exchange keys needed. Paper trading uses port `4002`, live uses `4001`.
@@ -40,17 +48,58 @@ docker run --rm --env-file .env -e IB_HOST=host.docker.internal \
   trading-app
 ```
 
+## Optimize → Deploy → Reload workflow (`run.sh`)
+
+`run.sh` orchestrates the full cycle: optimize params in `stock-signal-testing`,
+validate the candidate, atomically deploy to the live file, then signal the
+running trader to reload without a restart.
+
+```bash
+./run.sh --workflow stock    # optimize → deploy → reload stock trader
+./run.sh --workflow crypto   # optimize → deploy → reload crypto trader
+./run.sh --workflow all      # both sequentially
+
+./run.sh --optimize stock    # run optimizer only, write candidate file
+./run.sh --optimize crypto
+./run.sh --deploy stock      # validate candidate → deploy to live file
+./run.sh --deploy crypto
+```
+
+**Candidate file pattern** — the optimizer never writes directly to the live
+params file. It writes to a `.candidate.json` sibling first:
+
+```
+params/latest.candidate.json      → validated → params/latest.json
+params/crypto_latest.candidate.json → validated → params/crypto_latest.json
+```
+
+`deploy_params` in `run.sh` validates the candidate's Sharpe against
+`MIN_SHARPE` (default `0.5`) before moving it. If validation fails the live
+file is untouched. The helper logic is in `scripts/validate_params.py` and
+is tested in `tests/test_workflow.py`.
+
+**SIGHUP hot-reload** — after a successful deploy, `run.sh --reload` (or the
+trading-agent's `deploy_tool.py`) sends `SIGHUP` to the trader PID. The
+trader's `_setup_sighup_reload()` handler reloads `PARAMS_FILE` from disk
+at the next bar boundary without dropping the IBKR connection or losing
+position state.
+
+**Mode isolation** — `run.sh --trade crypto` (and the workflow commands)
+override `TRADING_MODE`, `TICKER`, and `PARAMS_FILE` together in a temp env
+so a crypto run never accidentally loads stock params from `.env`.
+
 ## Architecture
 
 The app polls IBKR on each bar close (default: 5-minute bars) and executes a signal-driven long/short strategy on a single ticker. Both modes go through the same `broker.py` and `feed.py` — the mode branches on contract type and data options, not on separate modules.
 
 **Data flow per bar:**
 1. `feed.py` pulls intraday OHLCV bars via `ib_insync.reqHistoricalData` (`useRTH=True` for stocks, `useRTH=False` for crypto). Context data: stock mode fetches VIX/SPX/fundamentals/daily bars from yahooquery; crypto mode fetches daily bars from IBKR and VIX/SPX from yahooquery (fundamentals are empty — P/E etc. don't exist for crypto).
-2. `strategy.py` calls `indicators.compute_signals_matrix(price_df, ctx)` — a vectorized pass over the full price history producing an `(n_bars × 14)` matrix of `{-1, 0, 1}` signals — then dots with the loaded weights and returns the last row's sum.
-3. `trader.py` compares `signal_sum` against threshold `n`: `>= n` → BUY, `<= -n` → SELL.
+2. `strategy.py` calls `compute_with_breakdown(price_df, ctx, weights)` — returns `(signal_sum, breakdown)` where `breakdown` is a per-indicator list of `{name, raw, weight, contribution, zeroed}`. Toggle the per-bar breakdown log with `SIGNAL_LOG_DETAIL=0`.
+3. `trader.py` compares `signal_sum` against threshold `n`: `>= n` → BUY, `<= -n` → SELL. Params are read from the mutable `_params` dict on every bar so a SIGHUP mid-session takes effect immediately.
 4. `risk.py` gates entries: checks market hours (stock: Mon–Fri 9:30–16:00 ET; crypto: always open 24/7), EOD force-exit (stock only), and daily loss limit.
 5. `broker.py` submits market orders. `get_contract()` returns a `Stock` or `Crypto` ib_insync contract based on `TRADING_MODE`.
-6. `state.py` atomically writes position state to `state.json` after every bar for crash recovery.
+6. `state.py` atomically writes position state to `state.json` after every bar for crash recovery. Includes `account_type` (`"paper"` / `"live"`) and `trading_mode` stamped at startup.
+7. `ledger.py` appends one JSON Lines record to `trades.jsonl` on every trade close — gross/net P&L, commission, exit reason, cumulative P&L. Never raises; a write failure is logged but does not interrupt the loop.
 
 **The 14 indicators** (each returns -1/0/1) in column order: SMA crossover, RSI, MACD, Bollinger Bands, VWAP, OBV, Volume Surge, VIX contrarian, P/E ratio, Debt-to-Equity, Short Interest, Advance-Decline line, McClellan Oscillator, Relative Strength vs S&P 500.
 
