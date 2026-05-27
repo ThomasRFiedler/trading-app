@@ -1,7 +1,7 @@
-# IBKR API
+# IBKR API (both stock and crypto modes use ib_insync)
 ib_insync>=0.9.86
 
-# Market data (VIX, SPX, fundamentals -- no IBKR subscription needed)
+# Market data (VIX, SPX, fundamentals for stocks -- no IBKR subscription needed)
 yahooquery>=2.3.0
 
 # Core
@@ -9,3 +9,8 @@ pandas>=2.0.0
 numpy>=1.24.0
 python-dotenv>=1.0.0
 pytz>=2023.3
+
+# Screener
+apscheduler>=3.10.0
+python-telegram-bot>=20.0
+exchange_calendars>=4.5.0
