@@ -35,10 +35,14 @@ trading-app/
 
 `run_screener.py` starts two concurrent components in the same OS process:
 
-- **Scheduler thread** — APScheduler background scheduler, fires scan job every `SCAN_INTERVAL_MIN` minutes during market hours. Owns the IBKR session.
+- **Scheduler thread** — APScheduler background scheduler, fires scan job every `SCAN_INTERVAL_MIN` minutes during NYSE regular session hours (09:30–16:00 America/New_York, Mon–Fri, excluding NYSE market holidays). Holiday detection uses the `exchange_calendars` library (`xcals.get_calendar("XNYS")`). Owns the IBKR session.
 - **Telegram event loop** — `python-telegram-bot` runs its own asyncio event loop on a dedicated thread. Handles bot polling and command replies independently.
 
 Telegram polling failures do not block scans. Scheduler errors are caught, logged, and written to `state.py` for `/status` reporting — they do not crash the bot.
+
+### Scan serialization
+
+Scans are single-flight. A `threading.Event` (or equivalent lock) marks whether a scan is in progress. If `/scan` is received while a scan is already running, the bot replies "Scan in progress — try again shortly." and takes no action. The scheduler skips a tick the same way if the prior scan has not finished. This prevents concurrent `reqMktData`/chain requests on the same IBKR client and duplicate alerts.
 
 ### IBKR isolation
 
@@ -74,11 +78,11 @@ Uses `clientId=2` (trader uses `clientId=1`). `ibkr_client.py` owns connection/r
 
 ### Re-arm rule
 
-A contract is **suppressed** after its first alert. It re-arms when both:
-- `consecutive_below_scans >= REARM_SCANS` (default 3) — not just one noisy print
+A contract is **suppressed** (`armed=FALSE`) after its first alert. It re-arms when both:
+- `consecutive_below_scans >= REARM_SCANS` (default 3) — requires N consecutive scans below threshold, not just one noisy print
 - `now - last_above_threshold_at >= ALERT_COOLDOWN_MIN` (default 60 min)
 
-A single scan where the contract re-crosses the threshold resets `consecutive_below_scans` to 0 but does not reset the cooldown clock.
+`last_above_threshold_at` is updated to the current scan time on **every** scan where the contract is above threshold — whether armed or suppressed. This means the cooldown clock always measures from the most recent observed spike, not from the original alert. If a contract stays above threshold for an extended period, it cannot re-arm during that activity; it can only re-arm after the signal has been genuinely quiet for the cooldown duration. A scan above threshold while suppressed also resets `consecutive_below_scans` to 0.
 
 ---
 
@@ -134,7 +138,7 @@ Seen 10:45 ET
 
 | Command | Response |
 |---|---|
-| `why NVAX` | All currently-flagged contracts for NVAX, each labelled `NVAX 2026-06-20 8C`, with full snapshot data from `state.py` |
+| `why NVAX` | All contracts for NVAX whose **latest snapshot is still above threshold** (not just alerted-today), each labelled `NVAX 2026-06-20 8C`, with full snapshot data from `state.py`. If no contracts are currently above threshold, replies "No active signal for NVAX." |
 | `/scan` | Trigger immediate out-of-schedule scan |
 | `/status` | See below |
 | `/watchlist` | Lists all tickers in `watchlist.json` |
@@ -150,6 +154,14 @@ Alerts today: 5
 ```
 
 Reports: screener enabled/disabled, IBKR connection state, last successful scan timestamp + ticker/alert counts, last failed scan timestamp + error summary, total alerts fired today.
+
+---
+
+## New dependencies
+
+- `apscheduler` — scheduler
+- `python-telegram-bot` — Telegram bot
+- `exchange_calendars` — NYSE trading day/holiday calendar
 
 ---
 
