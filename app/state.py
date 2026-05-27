@@ -24,6 +24,9 @@ class PositionState:
     trade_low:        Optional[float]  = None
     cumulative_pnl:   float            = 0.0
     total_trades:     int              = 0
+    # Stamped at process startup so consumers always know the execution context.
+    account_type:     str              = "unknown"  # "paper" | "live" | "unknown"
+    trading_mode:     str              = ""         # "stock" | "crypto"
 
 
 def load() -> PositionState:

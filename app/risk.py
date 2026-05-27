@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 import pytz
 
 from . import config
-from .broker import get_equity
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +26,13 @@ def init_session(equity: float):
 
 
 def is_market_open() -> bool:
-    """Return True if the US equity market is currently open."""
+    """Return True if trading is currently allowed.
+
+    Crypto mode: IBKR crypto trades 24/7 — always returns True.
+    Stock mode : Mon–Fri 9:30–16:00 ET.
+    """
+    if config.TRADING_MODE == "crypto":
+        return True
     now = datetime.now(_ET)
     if now.weekday() >= 5:
         return False
@@ -39,8 +44,12 @@ def is_market_open() -> bool:
 def is_near_eod() -> bool:
     """
     Return True if we are within one bar of market close.
-    Used to force-exit positions before EOD.
+    Used to force-exit stock positions before EOD.
+
+    Crypto has no end-of-day forced exit — positions can be held overnight.
     """
+    if config.TRADING_MODE == "crypto":
+        return False
     now    = datetime.now(_ET)
     # Last safe entry: INTERVAL_MIN minutes before 4 PM
     cutoff = now.replace(hour=15, minute=60 - config.INTERVAL_MIN,
