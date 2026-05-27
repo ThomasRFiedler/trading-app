@@ -36,27 +36,28 @@ def state(tmp_path):
 
 
 def test_schema_created(state):
-    conn = state._conn()
-    tables = {r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'"
-    ).fetchall()}
+    with state._conn() as conn:
+        tables = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()}
     assert {"snapshots", "alert_state", "scan_results"} == tables
 
 
 def test_record_snapshot_persists_row(state):
     snap = _snap()
     state.record_snapshot(snap)
-    conn = state._conn()
-    row = conn.execute("SELECT ticker, strike, volume FROM snapshots").fetchone()
+    with state._conn() as conn:
+        row = conn.execute("SELECT ticker, strike, volume FROM snapshots").fetchone()
     assert row == ("NVAX", 8.0, 4200)
 
 
 def test_record_snapshot_stores_stock_price_and_pct_change(state):
     snap = _snap(stock_price=7.84, stock_pct_change=0.012)
     state.record_snapshot(snap)
-    row = state._conn().execute(
-        "SELECT stock_price, stock_pct_change FROM snapshots"
-    ).fetchone()
+    with state._conn() as conn:
+        row = conn.execute(
+            "SELECT stock_price, stock_pct_change FROM snapshots"
+        ).fetchone()
     assert row[0] == pytest.approx(7.84)
     assert row[1] == pytest.approx(0.012)
 
@@ -72,9 +73,10 @@ def test_first_above_threshold_fires_alert(state):
 def test_first_above_threshold_inserts_suppressed_row(state):
     snap = _snap()
     state.evaluate_alert_state(snap, above=True, cfg=_cfg())
-    row = state._conn().execute(
-        "SELECT armed FROM alert_state WHERE ticker='NVAX'"
-    ).fetchone()
+    with state._conn() as conn:
+        row = conn.execute(
+            "SELECT armed FROM alert_state WHERE ticker='NVAX'"
+        ).fetchone()
     assert row[0] == 0  # suppressed after alert
 
 
@@ -93,9 +95,10 @@ def test_above_threshold_updates_last_above_threshold_at(state):
     t1 = datetime(2026, 5, 26, 14, 15, tzinfo=timezone.utc)
     state.evaluate_alert_state(_snap(scanned_at=t0), above=True, cfg=_cfg())
     state.evaluate_alert_state(_snap(scanned_at=t1), above=True, cfg=_cfg())
-    row = state._conn().execute(
-        "SELECT last_above_threshold_at FROM alert_state WHERE ticker='NVAX'"
-    ).fetchone()
+    with state._conn() as conn:
+        row = conn.execute(
+            "SELECT last_above_threshold_at FROM alert_state WHERE ticker='NVAX'"
+        ).fetchone()
     assert t1.isoformat() in row[0]
 
 
@@ -106,9 +109,10 @@ def test_below_threshold_increments_consecutive_below(state):
     t1 = datetime(2026, 5, 26, 14, 15, tzinfo=timezone.utc)
     state.evaluate_alert_state(_snap(scanned_at=t0), above=True, cfg=_cfg())
     state.evaluate_alert_state(_snap(scanned_at=t1), above=False, cfg=_cfg())
-    row = state._conn().execute(
-        "SELECT consecutive_below_scans FROM alert_state WHERE ticker='NVAX'"
-    ).fetchone()
+    with state._conn() as conn:
+        row = conn.execute(
+            "SELECT consecutive_below_scans FROM alert_state WHERE ticker='NVAX'"
+        ).fetchone()
     assert row[0] == 1
 
 
@@ -120,9 +124,10 @@ def test_does_not_rearm_until_both_conditions_met(state):
     for i in range(1, 4):
         t = t0 + timedelta(minutes=i * 10)
         state.evaluate_alert_state(_snap(scanned_at=t), above=False, cfg=cfg)
-    row = state._conn().execute(
-        "SELECT armed FROM alert_state WHERE ticker='NVAX'"
-    ).fetchone()
+    with state._conn() as conn:
+        row = conn.execute(
+            "SELECT armed FROM alert_state WHERE ticker='NVAX'"
+        ).fetchone()
     assert row[0] == 0  # still suppressed
 
 
@@ -134,9 +139,10 @@ def test_rearms_when_both_conditions_met(state):
     for i in range(1, 4):
         t = t0 + timedelta(minutes=i * 25)
         state.evaluate_alert_state(_snap(scanned_at=t), above=False, cfg=cfg)
-    row = state._conn().execute(
-        "SELECT armed FROM alert_state WHERE ticker='NVAX'"
-    ).fetchone()
+    with state._conn() as conn:
+        row = conn.execute(
+            "SELECT armed FROM alert_state WHERE ticker='NVAX'"
+        ).fetchone()
     assert row[0] == 1  # re-armed
 
 
@@ -150,9 +156,10 @@ def test_noisy_print_resets_consecutive_below_and_cooldown(state):
     # Goes above again — resets consecutive_below and advances last_above_threshold_at
     t_spike = t0 + timedelta(minutes=45)
     state.evaluate_alert_state(_snap(scanned_at=t_spike), above=True, cfg=cfg)
-    row = state._conn().execute(
-        "SELECT consecutive_below_scans, last_above_threshold_at FROM alert_state WHERE ticker='NVAX'"
-    ).fetchone()
+    with state._conn() as conn:
+        row = conn.execute(
+            "SELECT consecutive_below_scans, last_above_threshold_at FROM alert_state WHERE ticker='NVAX'"
+        ).fetchone()
     assert row[0] == 0
     assert t_spike.isoformat() in row[1]
 
@@ -188,6 +195,7 @@ def test_record_scan_result_error(state):
 def test_alerts_today_counts_todays_alerts(state):
     t0 = datetime.now(timezone.utc)  # use real now so today_start comparison is valid
     state.evaluate_alert_state(_snap(scanned_at=t0), above=True, cfg=_cfg())
+    state.record_scan_result(success=True, tickers=1, alerts=1)
     status = state.get_status()
     assert status["alerts_today"] >= 1
 
